@@ -464,7 +464,10 @@ func TestAllOrNothingFailsWithRaw(t *testing.T) {
 					return err
 				}
 
-				_, debit = ant.Raw[Wallet](tx, "UPDATE wallets SET balance = balance - 50").Exec(ctx)
+				_, debit = ant.Raw[Wallet](
+					tx,
+					"UPDATE wallets SET balance = balance - 50",
+				).Exec(ctx)
 
 				return nil
 			},
@@ -514,6 +517,7 @@ func TestAllOrNothingFailsWithTruncate(t *testing.T) {
 		require.NoError(t, db.Wallets.Insert(ctx, &Wallet{Balance: 10}))
 
 		refuse.armed = true
+
 		var truncateErr error
 
 		err = db.Tx(
