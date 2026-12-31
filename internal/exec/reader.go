@@ -23,17 +23,30 @@ type Reader func(
 	args []any,
 ) (Rows, bool, error)
 
+// LateTx is a transaction whose BEGIN is sent with its first statement, which spares
+// a round trip. An error of the BEGIN is one of that statement.
+type LateTx interface {
+	Executor
+	Commit() error
+	Rollback() error
+}
+
+// LateStarter returns a LateTx on conn, which nothing else uses until it ends.
+type LateStarter func(conn *sql.Conn) LateTx
+
 type driverReader struct {
 	reads func(driver.Driver) bool
 	read  Reader
+	start LateStarter
 }
 
 var readers []driverReader
 
 // RegisterReader makes pools opened from now on, whose driver reads accepts, run
-// their queries through read. Call it from an init function.
-func RegisterReader(reads func(driver.Driver) bool, read Reader) {
-	readers = append(readers, driverReader{reads, read})
+// their queries through read, and begin the transactions that can be late with start.
+// Call it from an init function.
+func RegisterReader(reads func(driver.Driver) bool, read Reader, start LateStarter) {
+	readers = append(readers, driverReader{reads, read, start})
 }
 
 // ReadersOff keeps every query on database/sql, so that ant's own tests can run
@@ -41,18 +54,23 @@ func RegisterReader(reads func(driver.Driver) bool, read Reader) {
 var ReadersOff bool
 
 // ReaderOf returns the Reader for db's driver, or nil.
-func ReaderOf(db *sql.DB) Reader {
+func ReaderOf(db *sql.DB) Reader { return readerOf(db).read }
+
+// LateStarterOf returns the LateStarter for db's driver, or nil.
+func LateStarterOf(db *sql.DB) LateStarter { return readerOf(db).start }
+
+func readerOf(db *sql.DB) driverReader {
 	if db == nil || ReadersOff {
-		return nil
+		return driverReader{}
 	}
 
 	for _, r := range readers {
 		if r.reads(db.Driver()) {
-			return r.read
+			return r
 		}
 	}
 
-	return nil
+	return driverReader{}
 }
 
 type streamingKey struct{}

@@ -2,11 +2,11 @@
 id: 267
 title: "With pgxext imported, queries run on pgx itself"
 area: performance
-status: active
+status: amended
 tags: [pgxext, pgx, postgres, exec.Reader, scan, Each, allocations]
 issues: [531]
 related: [71, 141]
-changed_by: []
+changed_by: [347]
 code: [internal/exec/reader.go, dialect/postgres/pgxext/read.go, internal/pgfake/pgfake.go, tx.go, query.go]
 tests: [dialect/postgres/pgxext/read_test.go, dialect/postgres/pgxext/read_ant_test.go, tests/benchmarks/budget_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [dialect/postgres/pgxext/read_test.go, dialect/postgres/pgxext/read_ant_t
 # 267. With pgxext imported, queries run on pgx itself
 
 **In short:** a program that imports `dialect/postgres/pgxext`, for its features or as `_`, has its reads run on the pgx connection under `database/sql`'s pool; the values, errors, transactions and interceptors are the same.
+
+> **Amended.** Decision 347: in a transaction ant opens for its own write, the first statement runs on pgx too, together with the `BEGIN`, whether it returns rows or not.
 
 ## Decision
 

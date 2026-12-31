@@ -335,6 +335,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Batched statements in one round trip: `pgxext.Batch`
   - Moved out of the root package, because the wire protocol feature needs pgx itself, and the root module must not import a driver.
 - [x] Reads on pgx itself, past `database/sql`: import `pgxext`
+- [x] `BEGIN` in one round trip with the first statement of a write: import `pgxext`
 - [x] Replicate an entity without its key: `ant.Clone(user)`
 - [x] Automatic timestamps for `CreatedAt` and `UpdatedAt`
 - [x] Skip timestamps: `b.NoTimestamps()`

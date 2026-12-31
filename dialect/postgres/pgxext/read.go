@@ -32,6 +32,7 @@ func init() {
 			return ok
 		},
 		read,
+		startLate,
 	)
 }
 
@@ -121,6 +122,12 @@ func collect(ctx context.Context, c *pgx.Conn, query string, args []any) (*rows,
 	if err != nil {
 		return nil, err
 	}
+
+	return collectFrom(c, from)
+}
+
+// collectFrom copies the rows of a query that c runs.
+func collectFrom(c *pgx.Conn, from pgx.Rows) (*rows, error) {
 	defer from.Close()
 
 	more := from.Next()

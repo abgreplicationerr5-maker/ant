@@ -7,6 +7,9 @@
 // database/sql, with the same results. Each still goes through database/sql, and
 // so does what runs in a transaction or on a connection you began or took yourself.
 // A read holds its result in memory twice until it has been scanned.
+//
+// A write that ant opens a transaction for, such as SaveChanges, then sends its BEGIN
+// together with its first statement, which spares a round trip.
 package pgxext
 
 import (

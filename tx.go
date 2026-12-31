@@ -21,8 +21,12 @@ type txState struct {
 	// tx is the transaction, which ant commits or rolls back, and run is what
 	// its statements run on: tx itself, or a handle from UseExecutor, which has
 	// no tx and which its owner ends.
-	tx           *sql.Tx
-	run          Executor
+	tx  *sql.Tx
+	run Executor
+	// late stands in for tx in a transaction whose BEGIN goes with its first
+	// statement. Only a write that ant opened the transaction for gets one, as
+	// CurrentTx has no *sql.Tx to give for it.
+	late         exec.LateTx
 	done         bool
 	interceptors []exec.Interceptor
 	detailed     bool
@@ -386,6 +390,8 @@ type txOptions struct {
 	// policy in force.
 	attempts int
 	whole    bool
+	// late lets BEGIN go with the first statement, where the driver can do that.
+	late bool
 }
 
 // TxOption configures a transaction.
@@ -495,7 +501,13 @@ func (s *state) begin(ctx context.Context, o txOptions) (*txState, error) {
 		}
 
 		t.taken, on = conn, conn
-		t.read = exec.ReaderOf(s.db)
+
+		// The settings are made in the transaction before it is used.
+		if start := exec.LateStarterOf(s.db); start != nil && o.late && s.settings.setTx() == nil {
+			t.late = start(conn)
+		} else {
+			t.read = exec.ReaderOf(s.db)
+		}
 	}
 
 	var tx *sql.Tx
@@ -520,6 +532,10 @@ func (s *state) begin(ctx context.Context, o txOptions) (*txState, error) {
 		t.detailed,
 		"BEGIN",
 		func(ctx context.Context) error {
+			if t.late != nil {
+				return nil
+			}
+
 			var err error
 
 			tx, err = on.BeginTx(context.WithoutCancel(ctx), &o.sql)
@@ -538,7 +554,11 @@ func (s *state) begin(ctx context.Context, o txOptions) (*txState, error) {
 	}
 
 	begun = true
-	t.tx, t.run = tx, tx
+
+	if tx != nil {
+		t.tx, t.run = tx, tx
+	}
+
 	t.stopped = make(chan struct{})
 
 	t.stop = context.AfterFunc(ctx, func() {
@@ -596,10 +616,10 @@ func (t *txState) commit(ctx context.Context, s *state) error {
 			if err := t.ctx.Err(); err != nil {
 				t.end = txRolledBack
 
-				return joinCleanup(err, t.tx.Rollback())
+				return joinCleanup(err, t.ending().Rollback())
 			}
 
-			err := t.tx.Commit()
+			err := t.ending().Commit()
 
 			t.end = txCommitted
 
@@ -626,8 +646,20 @@ const (
 func (t *txState) rollbackIfOpen() {
 	if t.end == txOpen {
 		t.end = txRolledBack
-		_ = t.tx.Rollback()
+		_ = t.ending().Rollback()
 	}
+}
+
+// ending returns what ends the transaction.
+func (t *txState) ending() interface {
+	Commit() error
+	Rollback() error
+} {
+	if t.late != nil {
+		return t.late
+	}
+
+	return t.tx
 }
 
 // ended stops the rollback that waits for the context the transaction began
@@ -684,7 +716,7 @@ func (t *txState) rollbackNow(ctx context.Context) error {
 		func(context.Context) error {
 			t.end = txRolledBack
 
-			err := t.tx.Rollback()
+			err := t.ending().Rollback()
 
 			if t.ctx.Err() != nil {
 				return nil
@@ -815,7 +847,8 @@ func (s *state) transactHooked(
 		return nil
 	}
 
-	t, err := s.begin(ctx, txOptions{})
+	// A hook could ask for the *sql.Tx.
+	t, err := s.begin(ctx, txOptions{late: !hooked})
 	if err != nil {
 		return err
 	}
@@ -1113,6 +1146,12 @@ func (e txExec) ExecContext(ctx context.Context, query string, args ...any) (sql
 		return nil, err
 	}
 
+	if e.t.late != nil {
+		result, err := e.t.late.ExecContext(ctx, query, args...)
+
+		return result, e.check(ctx, err)
+	}
+
 	result, err := e.t.run.ExecContext(ctx, query, args...)
 
 	return result, e.check(ctx, err)
@@ -1121,6 +1160,12 @@ func (e txExec) ExecContext(ctx context.Context, query string, args ...any) (sql
 func (e txExec) QueryContext(ctx context.Context, query string, args ...any) (exec.Rows, error) {
 	if err := e.t.broken(); err != nil {
 		return nil, err
+	}
+
+	if e.t.late != nil {
+		rows, err := e.t.late.QueryContext(ctx, query, args...)
+
+		return rows, e.check(ctx, err)
 	}
 
 	if rows, ok, err := e.t.read.InTx(ctx, e.t.taken, query, args); ok {

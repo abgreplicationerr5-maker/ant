@@ -222,7 +222,7 @@ import _ "modernc.org/sqlite"                 // SQLite
 import _ "github.com/microsoft/go-mssqldb"    // SQL Server
 ```
 
-On PostgreSQL, also import `_ "github.com/skudra-go/ant/dialect/postgres/pgxext"` for faster reads: queries then run on pgx itself rather than through `database/sql`, with the same results ([decision 267](decisions/267-pgxext-runs-queries-on-pgx-itself.md)). It works with pgx's own `database/sql` driver, not one that wraps it, as some tracing drivers do; with those, reads run as before.
+On PostgreSQL, also import `_ "github.com/skudra-go/ant/dialect/postgres/pgxext"` for faster reads: queries then run on pgx itself rather than through `database/sql`, with the same results ([decision 267](decisions/267-pgxext-runs-queries-on-pgx-itself.md)). It works with pgx's own `database/sql` driver, not one that wraps it, as some tracing drivers do; with those, reads run as before. A write that needs a transaction, such as `SaveChanges`, also sends its `BEGIN` together with its first statement, which spares a round trip ([decision 347](decisions/347-with-pgxext-begin-goes-with-the-first-statement.md)).
 
 Use `parseTime=true` and leave `loc` at its default, UTC, in a MySQL or MariaDB DSN. `ant.Open` requires both time parsing and a fixed UTC location. It accepts `loc=UTC` and fixed UTC aliases such as `loc=Etc%2FUTC`. It rejects `loc=Local`, even on a UTC host, and zones with seasonal offsets such as `loc=Europe%2FLondon`. Review existing time values before switching a database from a local clock to UTC. With `ant.Wrap`, configure the application-owned pool with these settings.
 
