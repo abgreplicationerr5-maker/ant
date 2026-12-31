@@ -2,6 +2,7 @@ package transactions
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -418,5 +419,122 @@ func TestAllOrNothingNamesTheRowThatIsGone(t *testing.T) {
 				require.EqualValues(t, loaded[1].ID, conflict.Key)
 			}
 		})
+	})
+}
+
+// Wallet's balance can't go below zero.
+type Wallet struct {
+	ID      int64
+	Balance int
+}
+
+func (Wallet) Configure(b *ant.ModelBuilder[Wallet]) {
+	b.Check("wallets_balance", "balance >= 0")
+}
+
+type Payment struct {
+	ID   int64
+	Note string
+}
+
+type WalletDB struct {
+	ant.Context
+	Wallets  ant.Table[Wallet]
+	Payments ant.Table[Payment]
+}
+
+// Raw Exec is a write like any other: a statement that fails fails the
+// transaction of AllOrNothing, even when the function drops its error.
+func TestAllOrNothingFailsWithRaw(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		db, err := ant.Open[WalletDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+		require.NoError(t, db.EnsureCreated(ctx))
+		require.NoError(t, db.Wallets.Insert(ctx, &Wallet{Balance: 10}))
+
+		var debit error
+
+		err = db.Tx(
+			ctx,
+			func(tx *WalletDB) error {
+				if err := tx.Payments.Insert(ctx, &Payment{Note: "rent"}); err != nil {
+					return err
+				}
+
+				_, debit = ant.Raw[Wallet](tx, "UPDATE wallets SET balance = balance - 50").Exec(ctx)
+
+				return nil
+			},
+			ant.AllOrNothing(),
+		)
+
+		require.Error(t, debit)
+		require.ErrorIs(t, err, debit)
+
+		stored, err := db.Payments.Query().Exists(ctx)
+		require.NoError(t, err)
+		require.False(t, stored, "the payment is committed without its debit")
+	})
+}
+
+// failer makes the statements of one table fail while armed.
+type failer struct {
+	armed bool
+}
+
+func (f *failer) Before(ctx context.Context, s *ant.Statement) (context.Context, error) {
+	if f.armed && strings.Contains(s.SQL, "wallets") {
+		return ctx, errors.New("wallets refused the write")
+	}
+
+	return ctx, nil
+}
+
+func (f *failer) After(context.Context, *ant.Statement, ant.Outcome) {}
+
+// Truncate is a write like any other: a statement that fails fails the
+// transaction of AllOrNothing, even when the function drops its error.
+func TestAllOrNothingFailsWithTruncate(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		refuse := &failer{}
+
+		db, err := ant.Open[WalletDB](
+			ctx,
+			target.Dialect,
+			target.DSN,
+			ant.WithInterceptor(refuse),
+		)
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+		require.NoError(t, db.EnsureCreated(ctx))
+		require.NoError(t, db.Wallets.Insert(ctx, &Wallet{Balance: 10}))
+
+		refuse.armed = true
+		var truncateErr error
+
+		err = db.Tx(
+			ctx,
+			func(tx *WalletDB) error {
+				if err := tx.Payments.Insert(ctx, &Payment{Note: "rent"}); err != nil {
+					return err
+				}
+
+				truncateErr = tx.Wallets.Truncate(ctx)
+
+				return nil
+			},
+			ant.AllOrNothing(),
+		)
+
+		require.Error(t, truncateErr)
+		require.ErrorIs(t, err, truncateErr)
+
+		stored, err := db.Payments.Query().Exists(ctx)
+		require.NoError(t, err)
+		require.False(t, stored, "the payment is committed without its truncate")
 	})
 }

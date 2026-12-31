@@ -2511,10 +2511,14 @@ func (s *state) truncate(ctx context.Context, table *qb.TableRef) error {
 		name = s.dialect.Quote(table.Schema) + "." + name
 	}
 
-	_, err := s.exec.ExecContext(
-		s.withTable(ctx, table),
-		dialect.SyntaxOf(s.dialect).TruncateCommand()+name,
-	)
+	err := s.transact(ctx, false, func(to exec.Executor) error {
+		_, err := to.ExecContext(
+			s.withTable(ctx, table),
+			dialect.SyntaxOf(s.dialect).TruncateCommand()+name,
+		)
+
+		return err
+	})
 	if err == nil {
 		s.wrote()
 	}

@@ -157,19 +157,30 @@ func typeName(t reflect.Type) string {
 	return t.String()
 }
 
-// Exec runs the statement and returns the number of rows affected.
+// Exec runs the statement and returns the number of rows affected. In a
+// transaction of AllOrNothing, a statement that fails fails the transaction.
 func (r *RawQuery[T]) Exec(ctx context.Context) (int64, error) {
 	s, text, args, err := r.prepare()
 	if err != nil {
 		return 0, err
 	}
 
-	result, err := s.exec.ExecContext(ctx, text, args...)
+	var affected int64
+	err = s.transact(ctx, false, func(to exec.Executor) error {
+		result, err := to.ExecContext(ctx, text, args...)
+		if err != nil {
+			return err
+		}
+
+		affected, err = result.RowsAffected()
+
+		return err
+	})
 	if err != nil {
 		return 0, err
 	}
 
 	s.wrote()
 
-	return result.RowsAffected()
+	return affected, nil
 }
