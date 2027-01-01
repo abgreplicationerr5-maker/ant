@@ -2495,6 +2495,9 @@ func plainText(s string) (string, bool) {
 // rows instead of refusing, and AUTOINCREMENT is not reset (like PostgreSQL,
 // unlike MySQL and SQL Server). It stops tracking nothing, so call ClearTracked
 // if the context holds these rows.
+//
+// On MySQL and MariaDB it commits the transaction it runs in, even if it fails, so
+// neither a Tx nor AllOrNothing can take back what came before it.
 func (t *Table[T]) Truncate[Ctx context.Context](ctx Ctx) error {
 	model, err := t.model()
 	if err != nil {
@@ -2511,7 +2514,7 @@ func (s *state) truncate(ctx context.Context, table *qb.TableRef) error {
 		name = s.dialect.Quote(table.Schema) + "." + name
 	}
 
-	err := s.transact(ctx, false, func(to exec.Executor) error {
+	err := s.asGiven(ctx, func(to exec.Executor) error {
 		_, err := to.ExecContext(
 			s.withTable(ctx, table),
 			dialect.SyntaxOf(s.dialect).TruncateCommand()+name,

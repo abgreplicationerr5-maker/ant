@@ -167,7 +167,7 @@ func (r *RawQuery[T]) Exec(ctx context.Context) (int64, error) {
 
 	var affected int64
 
-	err = s.transact(ctx, false, func(to exec.Executor) error {
+	err = s.asGiven(ctx, func(to exec.Executor) error {
 		result, err := to.ExecContext(ctx, text, args...)
 		if err != nil {
 			return err

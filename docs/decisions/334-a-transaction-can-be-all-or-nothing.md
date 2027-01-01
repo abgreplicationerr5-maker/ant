@@ -4,10 +4,10 @@ title: "A transaction can be all or nothing"
 area: transactions
 status: active
 tags: [AllOrNothing, Tx, savepoint, SaveChanges, ErrTxDone, ConcurrencyError, round-trips]
-issues: []
+issues: [839]
 related: [31, 106, 226, 289, 310]
 changed_by: []
-code: [tx.go, track_unit.go, exec.go, query.go, write_upsert.go]
+code: [tx.go, track_unit.go, exec.go, query.go, query_raw.go, write_upsert.go]
 tests: [tests/conformance/transactions/all_or_nothing_test.go, tests/features/transactions/all_or_nothing_test.go, tests/features/change_tracking/batched_updates_trigger_test.go]
 ---
 
@@ -19,7 +19,7 @@ tests: [tests/conformance/transactions/all_or_nothing_test.go, tests/features/tr
 
 A write of several statements in a `Tx` takes a savepoint, so the function can handle its error and go on. Most functions return the first error they get, and pay two round trips per save for nothing: of the nine a checkout takes, `SAVEPOINT` and `RELEASE` were two.
 
-ant can't tell the two kinds of function apart before the write, so the caller says which it is. A write that fails then marks the transaction as failed. Every later statement returns `ErrTxDone` with the reason, and `Tx` rolls back and returns it. That holds for writes of one statement too, so that what the option means does not depend on how ant writes something.
+ant can't tell the two kinds of function apart before the write, so the caller says which it is. A write that fails then marks the transaction as failed. Every later statement returns `ErrTxDone` with the reason, and `Tx` rolls back and returns it. That holds for writes of one statement too, and for `Raw(...).Exec` and `Truncate` (#839), so that what the option means does not depend on how ant writes something. `Raw(...).All` and `First` are reads, and a failed read fails nothing: the function returns its error, or not (#900).
 
 A nested `Tx` and `Begin` keep their savepoints: a caller asked for those. A failed write fails the innermost one, and the transaction around it can go on. `FirstOrCreate` keeps its own for the same reason, as it expects its insert to fail.
 

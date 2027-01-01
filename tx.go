@@ -764,6 +764,17 @@ func (s *state) transact(ctx context.Context, several bool, write func(exec.Exec
 	)
 }
 
+// asGiven runs a statement that ant leaves as it is, as one of Raw: it takes no
+// transaction for it, not even for WithRollbackOnCancel, since it may begin or end
+// one. In a transaction of AllOrNothing, one that fails fails the transaction.
+func (s *state) asGiven(ctx context.Context, run func(exec.Executor) error) error {
+	if !s.wholly(ctx) {
+		return run(s.exec)
+	}
+
+	return s.transact(ctx, false, run)
+}
+
 // alone is the executor of a write that is one statement and has no transaction
 // around it, so it can't become several.
 type alone struct{ exec.Executor }

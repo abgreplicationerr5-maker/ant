@@ -558,6 +558,40 @@ func TestRollbackOnCancelInACallersTransaction(t *testing.T) {
 	})
 }
 
+// Raw and Truncate get no transaction from the option: a raw statement may begin or end
+// one, which ant's own would break (#839).
+func TestRollbackOnCancelLeavesRawAlone(t *testing.T) {
+	testdb.ForOnly(t, []string{"mysql", "mariadb"}, func(t *testing.T, target testdb.Target) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		db := openSafe(t, target)
+
+		conn, err := db.DB().Conn(ctx)
+		require.NoError(t, err)
+
+		defer func() { _ = conn.Close() }()
+
+		onConn, err := ant.UseConn(db, conn)
+		require.NoError(t, err)
+
+		for _, statement := range []string{
+			// It is refused inside a transaction (1568).
+			"SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+			"START TRANSACTION",
+			"INSERT INTO stocks (name, qty) VALUES ('raw', 1)",
+			"ROLLBACK",
+		} {
+			_, err := ant.Raw[stock](onConn, statement).Exec(ctx)
+			require.NoError(t, err, statement)
+		}
+
+		stored, err := db.Stocks.Query().Exists(ctx)
+		require.NoError(t, err)
+		require.False(t, stored, "ant committed the program's transaction")
+	})
+}
+
 // A write that returns rows returns them from the transaction the option gives
 // it, and stores what it did.
 func TestRollbackOnCancelReturnsRows(t *testing.T) {
